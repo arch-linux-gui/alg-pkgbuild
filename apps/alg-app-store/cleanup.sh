@@ -1,3 +1,2 @@
-rm -rvf pkg/
-rm -rvf src/
+rm -rvf pkg/ src/ build/ explorer/
 rm -rvf alg-app-store*
