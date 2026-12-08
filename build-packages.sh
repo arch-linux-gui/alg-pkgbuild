@@ -2,7 +2,7 @@
 # Build ALG packages from this repo and add them to the binary repos
 # (alg-repo, alg-settings). Successor of arch-linux-gui/alg-build-tools.
 #
-#   ./build-packages.sh alg-app-store
+#   ./build-packages.sh explorer
 #   ./build-packages.sh --bump alg-plasma-settings alg-gnome-settings alg-xfce-settings
 #   ./build-packages.sh --dry-run calamares-3.4.2
 #
@@ -12,14 +12,20 @@
 #   2. --bump: date-versioned packages get this month's YY.MM (pkgrel 1, or
 #      pkgrel+1 within the same month); others get pkgrel+1. The PKGBUILD is
 #      edited in place, so commit it here afterwards.
-#   3. installs missing makedepends/checkdepends (asdeps), warns about runtime
-#      deps no configured repo provides, then builds every package in a scratch
-#      copy (no src/, pkg/ or .zst left in this repo) with
-#      makepkg --nodeps --cleanbuild
-#   4. only if every build succeeded: checks each new version is newer than
+#   3. creates the clean chroot if there isn't one (mkarchroot, from devtools),
+#      with a pacman.conf that adds [alg-repo] and [alg-settings] to Arch's
+#      core and extra, then updates it (pacman -Syu)
+#   4. builds every package in that chroot from a scratch copy of its
+#      directory (no src/, pkg/ or .zst left in this repo) with
+#      makechrootpkg -c: all dependencies are installed in a fresh copy of the
+#      chroot, never on the host. Packages built earlier in the same run are
+#      installed into the copy (-I) when a later one depends on them.
+#   5. only if every build succeeded: checks each new version is newer than
 #      the one in the repo db, copies the files into <repo>/x86_64 and runs
-#      repo-add -R (which also deletes the replaced file)
-#   5. --commit: commits the binary repo. It never pushes: pushing publishes
+#      repo-add -R (which also deletes the replaced file). Packages that a new
+#      one replaces (replaces=, e.g. explorer replaces alg-app-store) are
+#      repo-remove'd and their files deleted.
+#   6. --commit: commits the binary repo. It never pushes: pushing publishes
 #      to every ALG user on their next pacman -Syu, so that stays a manual step.
 set -euo pipefail
 
@@ -36,6 +42,8 @@ COMMIT=0
 ASSUME_YES=0
 FORCE=0
 MAKEPKG_EXTRA=()
+CHROOT=${ALG_CHROOT:-${XDG_CACHE_HOME:-$HOME/.cache}/alg-build/chroot}
+DEVTOOLS_SHARE=${DEVTOOLS_SHARE:-/usr/share/devtools}
 
 info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m==> WARNING:\033[0m %s\n' "$*" >&2; }
@@ -45,7 +53,7 @@ usage() {
     cat <<EOF
 Usage: ${0##*/} [options] <package>...
 
-<package> is a directory name in this repo (e.g. alg-app-store,
+<package> is a directory name in this repo (e.g. explorer,
 alg-plasma-settings, calamares-3.4.2) or a path to one.
 
 Options:
@@ -53,9 +61,12 @@ Options:
                     (default: settings/* -> alg-settings, everything else -> alg-repo)
   --repo-dir DIR    directory holding the alg-repo and alg-settings clones
                     (default: $REPO_DIR)
+  --chroot DIR      clean chroot to build in; created if missing
+                    (default: \$ALG_CHROOT or $CHROOT)
   --bump            bump pkgver/pkgrel before building (see the header of this script)
   --nocheck         skip check() (makepkg --nocheck)
   --dry-run         build, then only show what would change in the binary repos
+                    (still needs sudo: the chroot tools ask for it)
   --force           allow a version that is not newer than the one in the repo
   --commit          commit the binary repo afterwards (never pushes)
   -y, --yes         don't ask before changing the binary repos
@@ -129,55 +140,82 @@ bump_pkgbuild() {
     info "  pkgrel $rel -> $((rel + 1)) (pkgver $ver)"
 }
 
-# Print "<name> <version>" for every package in a repo database.
-repo_db_versions() {
+# Print "<name> <version> <filename>" for every package in a repo database.
+repo_db_entries() {
     local db=$1
     [[ -f $db ]] || return 0
+    # Each desc starts with %FILENAME%; bsdtar prints them one after another.
     bsdtar -xOf "$db" '*/desc' 2>/dev/null | awk '
-        /^%NAME%$/    { getline; name = $0 }
-        /^%VERSION%$/ { getline; print name, $0 }'
+        function flush() { if (name != "") print name, version, file; name = "" }
+        /^%FILENAME%$/ { flush(); getline; file = $0 }
+        /^%NAME%$/     { getline; name = $0 }
+        /^%VERSION%$/  { getline; version = $0 }
+        END            { flush() }'
 }
 
 pkginfo_field() {
     bsdtar -xOf "$1" .PKGINFO | sed -n "s/^$2 = //p" | head -n1
 }
 
-# Print the values of the given .SRCINFO keys (plus their _x86_64 variants).
+# Every value of a repeatable .PKGINFO field (replaces, depend, ...), without
+# version constraints.
+pkginfo_values() {
+    bsdtar -xOf "$1" .PKGINFO | sed -n "s/^$2 = //p" | sed 's/[<>=].*//'
+}
+
+# Print the values of the given .SRCINFO keys (plus their _x86_64 variants),
+# without version constraints.
 srcinfo_values() {
     local srcinfo=$1 key
     shift
     for key in "$@"; do
         sed -n -e "s/^[[:space:]]*$key = //p" -e "s/^[[:space:]]*${key}_x86_64 = //p" <<<"$srcinfo"
-    done | sort -u
+    done | sed 's/[<>=].*//' | sort -u
 }
 
-# Is a dependency installed, or installable from the configured repos?
-dep_available() {
-    pacman -T -- "$1" >/dev/null || pacman -Sp --print-format '%n' -- "$1" >/dev/null 2>&1
+# The chroot's pacman.conf: devtools' one for Arch's core and extra, plus the
+# ALG repos as the ISO profiles configure them (iso-profiles/alg-*/pacman.conf).
+# Packages may depend on each other across the two ALG repos.
+write_chroot_pacman_conf() {
+    local base=$DEVTOOLS_SHARE/pacman.conf.d/extra.conf
+    [[ -f $base ]] || die "$base not found; is devtools installed?"
+    {
+        cat -- "$base"
+        cat <<'EOF'
+
+# Added by alg-pkgbuild/build-packages.sh, as in the ISO profiles' pacman.conf
+[alg-repo]
+SigLevel = Optional TrustedOnly
+Server = https://arch-linux-gui.github.io/$repo/$arch
+
+[alg-settings]
+SigLevel = Optional TrustedOnly
+Server = https://arch-linux-gui.github.io/$repo/$arch
+EOF
+    } >"$1"
 }
 
-# Install missing makedepends/checkdepends (asdeps, with the user's sudo), and
-# warn about runtime dependencies no configured repo provides: the ISO build
-# would fail on those.
-install_build_deps() {
-    local build=$1 srcinfo keys=(makedepends checkdepends) missing=() dep
-    srcinfo=$(cd "$build" && makepkg --printsrcinfo) || die "makepkg --printsrcinfo failed in $build"
-    [[ " ${MAKEPKG_EXTRA[*]} " == *" --nocheck "* ]] && keys=(makedepends)
+# Create the clean chroot if needed, then bring its pacman.conf and
+# makepkg.conf in line with ours and update it. mkarchroot and arch-nspawn
+# ask for sudo themselves. arch-nspawn -C/-M copies both files into the
+# chroot on every call, so a changed repo list reaches an existing chroot.
+prepare_chroot() {
+    local pacman_conf=$WORK/chroot-pacman.conf
+    local makepkg_conf=$DEVTOOLS_SHARE/makepkg.conf.d/x86_64.conf
+    [[ -f $makepkg_conf ]] || die "$makepkg_conf not found; is devtools installed?"
+    write_chroot_pacman_conf "$pacman_conf"
 
-    while IFS= read -r dep; do
-        [[ -n $dep ]] || continue
-        pacman -T -- "$dep" >/dev/null || missing+=("$dep")
-    done < <(srcinfo_values "$srcinfo" "${keys[@]}")
-    if [[ ${#missing[@]} -gt 0 ]]; then
-        info "  installing build dependencies: ${missing[*]}"
-        sudo pacman -S --needed --asdeps -- "${missing[@]}" \
-            || die "could not install build dependencies: ${missing[*]}"
+    if [[ ! -d $CHROOT/root ]]; then
+        info "Creating the clean chroot in $CHROOT (needs sudo)"
+        mkdir -p -- "$CHROOT"
+        mkarchroot -C "$pacman_conf" -M "$makepkg_conf" "$CHROOT/root" base-devel \
+            || die "mkarchroot failed; remove $CHROOT/root before trying again"
+    elif [[ ! -f $CHROOT/root/.arch-chroot ]]; then
+        die "$CHROOT/root exists but is not a chroot made by mkarchroot; remove it or pass --chroot"
     fi
-
-    while IFS= read -r dep; do
-        [[ -n $dep ]] || continue
-        dep_available "$dep" || warn "  runtime dependency '$dep' is in no configured repo; installing this package will fail"
-    done < <(srcinfo_values "$srcinfo" depends)
+    info "Updating the clean chroot in $CHROOT (needs sudo)"
+    arch-nspawn -C "$pacman_conf" -M "$makepkg_conf" "$CHROOT/root" pacman -Syu --noconfirm \
+        || die "could not update the chroot in $CHROOT"
 }
 
 confirm() {
@@ -196,6 +234,7 @@ while [[ $# -gt 0 ]]; do
     case $1 in
         --repo)      REPO_OVERRIDE=${2:?--repo needs a name}; shift ;;
         --repo-dir)  REPO_DIR=${2:?--repo-dir needs a directory}; shift ;;
+        --chroot)    CHROOT=${2:?--chroot needs a directory}; shift ;;
         --bump)      BUMP=1 ;;
         --nocheck)   MAKEPKG_EXTRA+=(--nocheck) ;;
         --dry-run)   DRY_RUN=1 ;;
@@ -210,10 +249,14 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ ${#PACKAGES[@]} -gt 0 ]] || { usage >&2; exit 1; }
-[[ $EUID -ne 0 ]] || die "don't run as root: makepkg refuses to, and it asks for sudo itself when installing build dependencies"
-for tool in makepkg repo-add vercmp bsdtar git; do
+[[ $EUID -ne 0 ]] || die "don't run as root: makepkg refuses to, and the chroot tools ask for sudo themselves"
+for tool in makepkg repo-add repo-remove vercmp bsdtar git; do
     command -v "$tool" >/dev/null || die "$tool not found (install pacman, libarchive and git)"
 done
+for tool in mkarchroot arch-nspawn makechrootpkg; do
+    command -v "$tool" >/dev/null || die "$tool not found: install devtools (setup.sh does)"
+done
+[[ $CHROOT == /* ]] || CHROOT=$PWD/$CHROOT
 if [[ -n $REPO_OVERRIDE ]]; then
     [[ " ${KNOWN_REPOS[*]} " == *" $REPO_OVERRIDE "* ]] || die "--repo must be one of: ${KNOWN_REPOS[*]}"
 fi
@@ -261,6 +304,8 @@ mkdir -p "$OUT"
 # Build
 # --------------------------------------------------------------------------
 
+prepare_chroot
+
 declare -A BUILT_FOR=()   # built file -> package dir
 for dir in "${PKG_DIRS[@]}"; do
     info "$dir -> ${PKG_REPO[$dir]}"
@@ -273,22 +318,37 @@ for dir in "${PKG_DIRS[@]}"; do
     (cd "$PKGBUILD_DIR/$dir" && find . -maxdepth 1 -mindepth 1 -type f \
         ! -name '*.pkg.tar.*' ! -name '*.log' -exec cp -t "$build" -- {} +)
 
-    install_build_deps "$build"
+    # A package built earlier in this run isn't in the published repos yet:
+    # install it into the chroot copy when this one depends on it.
+    srcinfo=$(cd "$build" && makepkg --printsrcinfo) || die "makepkg --printsrcinfo failed for $dir"
+    mapfile -t wanted < <(srcinfo_values "$srcinfo" depends makedepends checkdepends)
+    install_args=()
+    for file in "${!BUILT_FOR[@]}"; do
+        name=$(pkginfo_field "$file" pkgname)
+        if printf '%s\n' "${wanted[@]}" | grep -qxF -- "$name"; then
+            info "  installing $name from this run into the chroot"
+            install_args+=(-I "$file")
+        fi
+    done
 
     pkgout=$WORK/pkgout/$(basename -- "$dir")
     mkdir -p "$pkgout"
-    # --nodeps: build dependencies were installed above. Runtime dependencies
-    # are not needed to build these packages, and installing them would put
-    # e.g. Xfce tools on the KDE machine that builds alg-xfce-settings.
-    if ! (cd "$build" && PKGDEST=$pkgout makepkg --nodeps --cleanbuild --clean "${MAKEPKG_EXTRA[@]}"); then
-        die "makepkg failed for $dir; nothing was added to any repo"
+    # -c: start from a fresh copy of the chroot's root, so packages installed
+    # for an earlier build can't leak into this one. makechrootpkg runs
+    # makepkg --syncdeps inside it: missing dependencies fail the build here
+    # instead of on the ISO.
+    if ! (cd "$build" && PKGDEST=$pkgout makechrootpkg -c -r "$CHROOT" "${install_args[@]}" -- "${MAKEPKG_EXTRA[@]}"); then
+        logs=${XDG_CACHE_HOME:-$HOME/.cache}/alg-build/logs
+        mkdir -p -- "$logs"
+        cp -- "$build"/*.log "$logs/" 2>/dev/null || true
+        die "the chroot build failed for $dir (makepkg logs copied to $logs); nothing was added to any repo"
     fi
 
     found=0
     for file in "$pkgout"/*.pkg.tar.zst; do
         [[ -e $file ]] || continue
-        # Debug packages come from the host's makepkg.conf (OPTIONS=debug);
-        # the repos don't carry them.
+        # devtools' makepkg.conf has OPTIONS=(debug); the repos don't carry
+        # debug packages.
         if [[ $(pkginfo_field "$file" pkgtype) == debug || $file == *-debug-*.pkg.tar.zst ]]; then
             continue
         fi
@@ -296,7 +356,7 @@ for dir in "${PKG_DIRS[@]}"; do
         BUILT_FOR[$OUT/${file##*/}]=$dir
         found=1
     done
-    [[ $found -eq 1 ]] || die "makepkg produced no package for $dir"
+    [[ $found -eq 1 ]] || die "makechrootpkg produced no package for $dir"
 done
 
 # --------------------------------------------------------------------------
@@ -304,7 +364,9 @@ done
 # --------------------------------------------------------------------------
 
 declare -A REPO_FILES=()   # repo -> newline-separated built files
+declare -A REPO_DROP=()    # repo -> newline-separated "name filename" to repo-remove
 plan=()
+built_names=$(for file in "${!BUILT_FOR[@]}"; do pkginfo_field "$file" pkgname; done)
 for file in "${!BUILT_FOR[@]}"; do
     dir=${BUILT_FOR[$file]}
     repo=${PKG_REPO[$dir]}
@@ -314,7 +376,7 @@ for file in "${!BUILT_FOR[@]}"; do
     [[ $arch == x86_64 || $arch == any ]] || die "$name: arch '$arch' doesn't belong in an x86_64 repo"
 
     db=$REPO_DIR/$repo/x86_64/$repo.db.tar.gz
-    old=$(repo_db_versions "$db" | awk -v n="$name" '$1 == n { print $2 }')
+    old=$(repo_db_entries "$db" | awk -v n="$name" '$1 == n { print $2 }')
     if [[ -n $old && $(vercmp "$version" "$old") -le 0 ]]; then
         if [[ $FORCE -eq 1 ]]; then
             warn "$name $version is not newer than $old in $repo (--force)"
@@ -324,6 +386,19 @@ for file in "${!BUILT_FOR[@]}"; do
     fi
     plan+=("$repo: $name ${old:-(new)} -> $version  [${file##*/}]")
     REPO_FILES[$repo]+=$file$'\n'
+
+    # A renamed package (replaces=) leaves its old name behind in the db;
+    # pacman -Syu swaps it either way, but the ISOs and new installs should
+    # only see the new one.
+    while IFS= read -r gone; do
+        [[ -n $gone ]] || continue
+        grep -qxF -- "$gone" <<<"$built_names" && continue
+        entry=$(repo_db_entries "$db" | awk -v n="$gone" '$1 == n { print $1, $3 }')
+        [[ -n $entry ]] || continue
+        [[ ${REPO_DROP[$repo]:-} == *"$entry"* ]] && continue
+        plan+=("$repo: remove $gone (replaced by $name)  [${entry#* }]")
+        REPO_DROP[$repo]+=$entry$'\n'
+    done < <(pkginfo_values "$file" replaces)
 done
 
 info "Planned repo changes:"
@@ -356,14 +431,29 @@ for repo in "${USED_REPOS[@]}"; do
     # Run inside x86_64 so the .db/.files symlinks stay relative. -R deletes
     # the file of the version being replaced.
     (cd "$target" && repo-add --remove --quiet "$repo.db.tar.gz" "${names[@]}")
+
+    drop=()
+    mapfile -t drop < <(printf '%s' "${REPO_DROP[$repo]:-}")
+    if [[ ${#drop[@]} -gt 0 ]]; then
+        gone_names=("${drop[@]%% *}")
+        info "repo-remove $repo: ${gone_names[*]}"
+        (cd "$target" && repo-remove --quiet "$repo.db.tar.gz" "${gone_names[@]}")
+        for entry in "${drop[@]}"; do
+            rm -f -- "$target/${entry#* }" "$target/${entry#* }.sig"
+        done
+    fi
     # repo-add keeps the previous databases as *.old; git already does.
     rm -f -- "$target/$repo.db.tar.gz.old" "$target/$repo.files.tar.gz.old"
 
     for file in "${files[@]}"; do
         name=$(pkginfo_field "$file" pkgname)
         version=$(pkginfo_field "$file" pkgver)
-        repo_db_versions "$target/$repo.db.tar.gz" | grep -qx "$name $version" \
+        repo_db_entries "$target/$repo.db.tar.gz" | grep -q "^$name $version " \
             || die "$repo.db does not list $name $version after repo-add"
+    done
+    for entry in "${drop[@]}"; do
+        ! repo_db_entries "$target/$repo.db.tar.gz" | grep -q "^${entry%% *} " \
+            || die "$repo.db still lists ${entry%% *} after repo-remove"
     done
     for link in "$repo.db" "$repo.files"; do
         [[ -L $target/$link ]] || warn "$target/$link is no longer a symlink"
@@ -371,6 +461,9 @@ for repo in "${USED_REPOS[@]}"; do
 
     if [[ $COMMIT -eq 1 ]]; then
         summary=$(for file in "${files[@]}"; do pkginfo_field "$file" pkgname; done | sort | paste -sd, - | sed 's/,/, /g')
+        if [[ ${#drop[@]} -gt 0 ]]; then
+            summary+="; remove $(printf '%s\n' "${drop[@]%% *}" | sort | paste -sd, - | sed 's/,/, /g')"
+        fi
         git -C "$REPO_DIR/$repo" add -A x86_64
         git -C "$REPO_DIR/$repo" commit --quiet -m "PKG-UPD: $summary"
         info "Committed in $repo: $(git -C "$REPO_DIR/$repo" log -1 --format='%h %s')"
