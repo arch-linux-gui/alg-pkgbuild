@@ -2,15 +2,15 @@
 # Kept in step with the PKGBUILD in arch-linux-gui/archer (4.x). pkgver must
 # name a released tag (v$pkgver), which CI creates when VERSION changes on main.
 pkgname=archer
-pkgver=4.3.18
+pkgver=4.3.27
 pkgrel=1
 pkgdesc="ALG Welcome App - onboarding and maintenance utility for Arka Linux GUI"
 arch=('x86_64')
 url="https://github.com/arch-linux-gui/archer"
 license=('MIT')
 
-# `depends` covers only what's needed regardless of desktop environment: pkexec (autostart
-# removal, reflector), xdg-open (social links), reflector/sudo (mirrorlist update, system
+# `depends` covers only what's needed regardless of desktop environment: pkexec (mirrorlist
+# update, system update), xdg-open (social links), reflector/sudo (mirrorlist update, system
 # update), and this app's own Qt6/logging libraries. Desktop-environment-specific tools
 # (theme switching, display settings, terminal emulators) are `optdepends` instead of
 # `depends`, since a KDE install has no use for the Xfce/GNOME tooling and vice versa, and
@@ -41,8 +41,9 @@ optdepends=(
     'xfce4-settings: Xfce display settings (xfce4-display-settings)'
     'xfce4-terminal: Xfce system-update terminal'
     'qogir-gtk-theme: ALG theme Xfce GTK/window-manager theme (Qogir)'
-    'tela-circle-icon-theme: ALG theme icons (theme selector, all desktop environments)'
-    'mcmojave-cursors: ALG theme cursor (theme selector, all desktop environments)'
+    'tela-circle-icon: ALG theme icons (theme selector, all desktop environments)'
+    'mcmojave-cursors: ALG theme cursor (theme selector, KDE Plasma and Xfce)'
+    'vimix-cursors: ALG theme cursor (theme selector, GNOME)'
 )
 
 # archer was packaged as alg-welcome up to 3.x.
