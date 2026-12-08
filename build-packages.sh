@@ -325,7 +325,7 @@ for dir in "${PKG_DIRS[@]}"; do
     install_args=()
     for file in "${!BUILT_FOR[@]}"; do
         name=$(pkginfo_field "$file" pkgname)
-        if printf '%s\n' "${wanted[@]}" | grep -qxF -- "$name"; then
+        if grep -qxF -- "$name" < <(printf '%s\n' "${wanted[@]}"); then
             info "  installing $name from this run into the chroot"
             install_args+=(-I "$file")
         fi
@@ -448,11 +448,11 @@ for repo in "${USED_REPOS[@]}"; do
     for file in "${files[@]}"; do
         name=$(pkginfo_field "$file" pkgname)
         version=$(pkginfo_field "$file" pkgver)
-        repo_db_entries "$target/$repo.db.tar.gz" | grep -q "^$name $version " \
+        grep -q "^$name $version " < <(repo_db_entries "$target/$repo.db.tar.gz") \
             || die "$repo.db does not list $name $version after repo-add"
     done
     for entry in "${drop[@]}"; do
-        ! repo_db_entries "$target/$repo.db.tar.gz" | grep -q "^${entry%% *} " \
+        ! grep -q "^${entry%% *} " < <(repo_db_entries "$target/$repo.db.tar.gz") \
             || die "$repo.db still lists ${entry%% *} after repo-remove"
     done
     for link in "$repo.db" "$repo.files"; do
