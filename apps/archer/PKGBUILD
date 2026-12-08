@@ -1,8 +1,8 @@
 # Maintainer: Arka Linux GUI <https://www.arkalinuxgui.org>
-# Kept in step with the PKGBUILD in arch-linux-gui/archer (4.x). pkgver must
-# name a released tag (v$pkgver), which CI creates when VERSION changes on main.
+# This is archer's only PKGBUILD (the archer repo no longer carries one). pkgver must
+# name a released tag, v$pkgver, which archer's CI creates when VERSION changes on main.
 pkgname=archer
-pkgver=4.3.27
+pkgver=4.3.49
 pkgrel=1
 pkgdesc="ALG Welcome App - onboarding and maintenance utility for Arka Linux GUI"
 arch=('x86_64')
@@ -25,13 +25,15 @@ depends=(
     'reflector'
 )
 makedepends=('cmake' 'git')
+# Catch2 for archer_tests; the Qt Test binary (archer_runner_tests) needs only qt6-base.
 checkdepends=('catch2')
 optdepends=(
     'explorer: the ALG app store (Launch App Store button)'
-    'plasma-workspace: KDE Plasma theme switching (plasma-apply-lookandfeel, plasma-apply-colorscheme, plasma-apply-desktoptheme, plasma-apply-cursortheme)'
+    'plasma-workspace: KDE Plasma theme switching (plasma-apply-lookandfeel, plasma-apply-colorscheme, plasma-apply-desktoptheme, plasma-apply-cursortheme, plasma-changeicons)'
     'kconfig: KDE Plasma theme switching (kwriteconfig6)'
     'qt6-tools: KDE Plasma window decoration reload (qdbus6)'
     'kcmutils: KDE Plasma display settings (kcmshell6)'
+    'kscreen: KDE Plasma display settings (kcm_kscreen)'
     'alg-plasma-settings: ALG theme KDE Plasma colors, window decorations and Plasma style (Qogir)'
     'gnome-control-center: GNOME display settings'
     'glib2: GNOME theme switching (gsettings)'
@@ -52,8 +54,8 @@ replaces=('alg-welcome')
 source=("archer::git+https://github.com/arch-linux-gui/archer.git#tag=v$pkgver")
 sha256sums=('SKIP')
 
-# The `VERSION` file (see project_management.md) is this project's single source of truth
-# for its version, so derive pkgver from it directly instead of a git-describe heuristic.
+# archer's `VERSION` file is its single source of truth for the version, so derive pkgver
+# from it directly instead of a git-describe heuristic.
 pkgver() {
     cd "$srcdir/archer"
     tr -d '[:space:]' <VERSION
@@ -73,6 +75,6 @@ check() {
 }
 
 package() {
+    # Installs the LICENSE to /usr/share/licenses/archer as well.
     DESTDIR="$pkgdir" cmake --install build
-    install -Dm644 "$srcdir/archer/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
