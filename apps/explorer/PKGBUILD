@@ -2,10 +2,7 @@
 # Maintainer: Harsh Upadhyay amanupadhyay2004@gmail.com
 # Maintainer: Arka Linux GUI <https://www.arkalinuxgui.org>
 
-# The app was renamed to Explorer (repo arch-linux-gui/explorer, binary
-# `explorer`). The package keeps the name alg-app-store because the ISO
-# profiles' packages.x86_64 list it under that name.
-pkgname=alg-app-store
+pkgname=explorer
 pkgver=0.4.55
 pkgrel=1
 pkgdesc="Explorer, the ALG app store: a native pacman and AUR front end built with Qt6"
@@ -26,6 +23,10 @@ depends=(
     'base-devel' # build AUR packages (fakeroot, compilers)
 )
 makedepends=('cmake' 'catch2')
+# Packaged as alg-app-store up to 0.3.x.
+provides=('alg-app-store')
+conflicts=('alg-app-store')
+replaces=('alg-app-store')
 source=("explorer::git+${url}.git#tag=v${pkgver}")
 sha256sums=('SKIP')
 

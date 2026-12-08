@@ -1,52 +1,78 @@
-# Maintainer: Harsh Upadhyay amanupadhyay2004@gmail.com
-# QT6/C++ Version
-
-pkgname=alg-welcome
-pkgver=3.1.4
-pkgrel=7
-pkgdesc="A fast, lightweight welcome application for ALG built with Qt6 and modern C++"
+# Maintainer: Arka Linux GUI <https://www.arkalinuxgui.org>
+# Kept in step with the PKGBUILD in arch-linux-gui/archer (4.x). pkgver must
+# name a released tag (v$pkgver), which CI creates when VERSION changes on main.
+pkgname=archer
+pkgver=4.3.18
+pkgrel=1
+pkgdesc="ALG Welcome App - onboarding and maintenance utility for Arka Linux GUI"
 arch=('x86_64')
-url="https://github.com/arch-linux-gui/alg-welcome"
-license=('GPL3')
-depends=('qt6-base' 'reflector' 'pacman')
-makedepends=('cmake' 'gcc' 'make')
-optdepends=(
-    'calamares: For system installation (Live ISO)'
-    'alg-app-store: For launching the app store'
+url="https://github.com/arch-linux-gui/archer"
+license=('MIT')
+
+# `depends` covers only what's needed regardless of desktop environment: pkexec (autostart
+# removal, reflector), xdg-open (social links), reflector/sudo (mirrorlist update, system
+# update), and this app's own Qt6/logging libraries. Desktop-environment-specific tools
+# (theme switching, display settings, terminal emulators) are `optdepends` instead of
+# `depends`, since a KDE install has no use for the Xfce/GNOME tooling and vice versa, and
+# every supported ALG edition already ships its own DE's tools as part of the desktop
+# install itself.
+depends=(
+    'qt6-base'
+    'spdlog'
+    'fmt'
+    'polkit'    # pkexec
+    'xdg-utils' # xdg-open
+    'reflector'
+    'sudo'
 )
-source=(${pkgname}::"git+${url}")
+makedepends=('cmake' 'git')
+checkdepends=('catch2')
+optdepends=(
+    'explorer: the ALG app store (Launch App Store button)'
+    'plasma-workspace: KDE Plasma theme switching and display settings (kcmshell6, qdbus6, lookandfeeltool, plasma-apply-colorscheme, plasma-apply-cursortheme)'
+    'kconfig: KDE Plasma theme switching (kwriteconfig6)'
+    'konsole: KDE Plasma system-update terminal'
+    'plasma6-themes-qogir-git: ALG theme KDE Plasma color scheme (Qogir)'
+    'gnome-control-center: GNOME display settings'
+    'gnome-console: GNOME system-update terminal (kgx)'
+    'glib2: GNOME theme switching (gsettings)'
+    'orchis-theme: ALG theme GNOME GTK/shell theme (Orchis Red)'
+    'xfconf: Xfce theme switching (xfconf-query)'
+    'xfce4-settings: Xfce display settings (xfce4-display-settings)'
+    'xfce4-terminal: Xfce system-update terminal'
+    'qogir-gtk-theme: ALG theme Xfce GTK/window-manager theme (Qogir)'
+    'tela-circle-icon-theme: ALG theme icons (theme selector, all desktop environments)'
+    'mcmojave-cursors: ALG theme cursor (theme selector, all desktop environments)'
+)
+
+# archer was packaged as alg-welcome up to 3.x.
+provides=('alg-welcome')
+conflicts=('alg-welcome')
+replaces=('alg-welcome')
+
+source=("archer::git+https://github.com/arch-linux-gui/archer.git#tag=v$pkgver")
 sha256sums=('SKIP')
 
+# The `VERSION` file (see project_management.md) is this project's single source of truth
+# for its version, so derive pkgver from it directly instead of a git-describe heuristic.
+pkgver() {
+    cd "$srcdir/archer"
+    tr -d '[:space:]' <VERSION
+}
+
 build() {
-    cd "$pkgname"
-    
-    cmake -B build \
+    cmake -B build -S "$srcdir/archer" \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX=/usr \
-        -DBUILD_TESTS=OFF
-    
+        -DBUILD_TESTS=ON
     cmake --build build
 }
 
+check() {
+    ctest --test-dir build --output-on-failure
+}
+
 package() {
-    cd "$pkgname"
-    
     DESTDIR="$pkgdir" cmake --install build
-    
-    # Install assets
-    install -Dm644 assets/welcome.png "$pkgdir/usr/share/pixmaps/welcome.png"
-    install -Dm644 assets/github.svg "$pkgdir/usr/share/alg-welcome/assets/github.svg"
-    install -Dm644 assets/discord.svg "$pkgdir/usr/share/alg-welcome/assets/discord.svg"
-    install -Dm644 assets/switch_on.svg "$pkgdir/usr/share/alg-welcome/assets/switch_on.svg"
-    install -Dm644 assets/switch_off.svg "$pkgdir/usr/share/alg-welcome/assets/switch_off.svg"
-    
-    # Install stylesheet
-    install -Dm644 styles.qss "$pkgdir/usr/share/alg-welcome/styles.qss"
-    
-    # Install desktop file for app launcher and autostart
-    install -Dm644 alg-welcome.desktop "$pkgdir/usr/share/applications/alg-welcome.desktop"
-    install -Dm644 alg-welcome.desktop "$pkgdir/etc/xdg/autostart/alg-welcome.desktop"
-    
-    # Install license
-    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 "$srcdir/archer/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

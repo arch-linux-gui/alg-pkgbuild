@@ -1,3 +1,2 @@
-rm -rvf pkg/
-rm -rvf src/
-rm -rvf alg-welcome*
+rm -rvf pkg/ src/ build/ archer/
+rm -rvf archer-*.pkg.tar.*
