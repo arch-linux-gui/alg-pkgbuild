@@ -1,7 +1,7 @@
 # Maintainer: akash6222 <akashlinux0@gmail.com>
 
 pkgname=alg-logo
-pkgver=25.08
+pkgver=26.12
 pkgrel=1
 pkgdesc="Alg logo"
 arch=('x86_64')
@@ -15,4 +15,5 @@ package() {
   cd "$pkgname"
   install -Dm644 "logo/alg-logo.png" "$pkgdir/usr/share/pixmaps/alg-logo.png"
   install -Dm644 "logo/alg-logo-blue.png" "$pkgdir/usr/share/pixmaps/alg-logo-blue.png"
+  install -Dm644 "logo/alg-logo-text.png" "$pkgdir/usr/share/pixmaps/alg-logo-text.png"
 }
