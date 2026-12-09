@@ -1,0 +1,60 @@
+#!/bin/bash
+# Maintainer: Harsh Upadhyay amanupadhyay2004@gmail.com
+# Maintainer: Arka Linux GUI <https://www.arkalinuxgui.org>
+
+pkgname=explorer
+pkgver=0.4.56
+pkgrel=1
+pkgdesc="Explorer, the ALG app store: a native pacman and AUR front end built with Qt6"
+arch=('x86_64')
+url="https://github.com/arch-linux-gui/explorer"
+license=('MIT')
+# Since 0.4 every privileged step goes through explorer-helper, a root
+# service started on demand over D-Bus that asks polkit first; nothing runs
+# pkexec or sudo, and yay/paru are no longer used. AUR packages are built in
+# the app with makepkg as the user, hence git and base-devel.
+depends=(
+    'qt6-base'   # Core, Gui, Widgets, Network, Concurrent, DBus
+    'qt6-svg'    # SVG icons in resources.qrc
+    'pacman'     # libalpm, makepkg
+    'polkit'     # authorises explorer-helper
+    'spdlog'
+    'git'        # fetch AUR packages
+    'base-devel' # build AUR packages (fakeroot, compilers)
+)
+makedepends=('cmake' 'catch2')
+# Packaged as alg-app-store up to 0.3.x.
+provides=('alg-app-store')
+conflicts=('alg-app-store')
+replaces=('alg-app-store')
+source=("explorer::git+${url}.git#tag=v${pkgver}")
+sha256sums=('SKIP')
+
+# VERSION is the project's single source of truth for its version.
+pkgver() {
+    cd "$srcdir/explorer"
+    tr -d '[:space:]' <VERSION
+}
+
+build() {
+    cmake -B build -S "$srcdir/explorer" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DBUILD_TESTING=ON
+    cmake --build build
+}
+
+check() {
+    # helper_integration starts the helper on a private session bus and builds
+    # a package with makepkg inside this build; it belongs in CI, not here.
+    ctest --test-dir build --output-on-failure -E helper_integration
+}
+
+package() {
+    # Installs /usr/bin/explorer, the desktop file and icon, and the helper:
+    # /usr/lib/explorer/explorer-helper, its D-Bus policy and activation file,
+    # the systemd unit and the polkit actions. pacman's dbus and systemd hooks
+    # reload both daemons after the transaction.
+    DESTDIR="$pkgdir" cmake --install build
+    install -Dm644 "$srcdir/explorer/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
