@@ -4,11 +4,13 @@
 #
 #   ./build-packages.sh explorer
 #   ./build-packages.sh --bump alg-plasma-settings alg-gnome-settings alg-xfce-settings
-#   ./build-packages.sh --dry-run calamares-3.4.2
+#   ./build-packages.sh --dry-run calamares
 #
 # What it does, per run:
 #   1. finds each package directory (apps/, settings/, cala-configs/, utils/,
-#      calamares/; testing/ only when given as a path)
+#      calamares/; testing/ only when given as a path). "calamares" means the
+#      newest calamares/calamares-<version> folder (sort -V); name a folder,
+#      e.g. calamares-3.4.0, to build an older one.
 #   2. --bump: date-versioned packages get this month's YY.MM (pkgrel 1, or
 #      pkgrel+1 within the same month); others get pkgrel+1. The PKGBUILD is
 #      edited in place, so commit it here afterwards.
@@ -54,7 +56,8 @@ usage() {
 Usage: ${0##*/} [options] <package>...
 
 <package> is a directory name in this repo (e.g. explorer,
-alg-plasma-settings, calamares-3.4.2) or a path to one.
+alg-plasma-settings, calamares-3.4.2) or a path to one. "calamares" is the
+newest calamares/calamares-<version> folder.
 
 Options:
   --repo NAME       target repo: alg-repo or alg-settings
@@ -78,9 +81,29 @@ EOF
 # Helpers
 # --------------------------------------------------------------------------
 
+# The newest calamares/calamares-<version> (or calamares/<version>) folder
+# with a PKGBUILD, relative to PKGBUILD_DIR. Folders whose suffix isn't a
+# version are ignored; sort -V puts 3.10.0 after 3.4.2.
+latest_calamares_dir() {
+    local path name ver latest
+    latest=$(for path in "$PKGBUILD_DIR"/calamares/*/; do
+        name=$(basename -- "$path")
+        ver=${name#calamares-}
+        [[ $ver =~ ^[0-9]+(\.[0-9]+)*$ && -f $path/PKGBUILD ]] || continue
+        printf '%s %s\n' "$ver" "$name"
+    done | sort -V -k1,1 | tail -n1)
+    [[ -n $latest ]] || die "calamares: no calamares/calamares-<version>/PKGBUILD found"
+    printf 'calamares/%s\n' "${latest#* }"
+}
+
 # Resolve a package argument to a directory relative to PKGBUILD_DIR.
 find_package_dir() {
     local arg=$1 matches=() dir
+    dir=${arg%/}
+    if [[ ${dir#./} == calamares ]]; then
+        latest_calamares_dir
+        return
+    fi
     if [[ $arg == */* ]]; then
         dir=${arg%/}
         dir=${dir#./}

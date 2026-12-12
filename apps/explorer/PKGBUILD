@@ -3,7 +3,7 @@
 # Maintainer: Arka Linux GUI <https://www.arkalinuxgui.org>
 
 pkgname=explorer
-pkgver=0.4.56
+pkgver=0.5.36
 pkgrel=1
 pkgdesc="Explorer, the ALG app store: a native pacman and AUR front end built with Qt6"
 arch=('x86_64')
