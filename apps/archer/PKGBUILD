@@ -2,7 +2,7 @@
 # This is archer's only PKGBUILD (the archer repo no longer carries one). pkgver must
 # name a released tag, v$pkgver, which archer's CI creates when VERSION changes on main.
 pkgname=archer
-pkgver=4.3.49
+pkgver=4.4.17
 pkgrel=1
 pkgdesc="ALG Welcome App - onboarding and maintenance utility for Arka Linux GUI"
 arch=('x86_64')
