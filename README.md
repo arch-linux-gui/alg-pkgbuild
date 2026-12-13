@@ -14,12 +14,15 @@ and needs `devtools` (also installed by `setup.sh`).
 ./build-packages.sh explorer                          # build, check, add to alg-repo
 ./build-packages.sh --bump alg-plasma-settings \
     alg-gnome-settings alg-xfce-settings              # this month's YY.MM, into alg-settings
-./build-packages.sh --dry-run calamares-3.4.2         # build only, no repo change
+./build-packages.sh --dry-run calamares               # newest calamares/*, build only, no repo change
 ./build-packages.sh --commit alg-hooks                # also commit in alg-repo
 ```
 
 - `settings/*` goes to `alg-settings`, everything else to `alg-repo`
   (`--repo` overrides).
+- `calamares` picks the newest `calamares/calamares-<version>` folder
+  (versions compared with `sort -V`, so 3.10.0 beats 3.4.2); give the folder
+  name, e.g. `calamares-3.4.0`, to build an older one. It goes to `alg-repo`.
 - Packages are built with `makechrootpkg -c`, as described in
   <https://wiki.archlinux.org/title/DeveloperWiki:Building_in_a_clean_chroot>.
   The chroot lives in `~/.cache/alg-build/chroot` (`--chroot DIR` or

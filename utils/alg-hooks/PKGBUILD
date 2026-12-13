@@ -1,12 +1,13 @@
 # Maintainer: akash6222 <akashlinux0@gmail.com>
 
 pkgname=alg-hooks
-pkgver=25.3
-pkgrel=3
+pkgver=26.12
+pkgrel=1
 pkgdesc="Package Installer For ALG"
 arch=('x86_64')
 url="https://github.com/arch-linux-gui/alg-hooks"
 license=('GPL3')
+makedepends=('git')
 depends=()
 source=(${pkgname}::"git+${url}")
 sha256sums=('SKIP')
@@ -17,5 +18,7 @@ package() {
   install -Dm644 $srcdir/${pkgname}/lsb-release.hook "$pkgdir/$destname/lsb-release.hook"
   install -Dm644 $srcdir/${pkgname}/os-release.hook "$pkgdir/$destname/os-release.hook"
   install -Dm644 $srcdir/${pkgname}/alg-hooks.hook "$pkgdir/$destname/alg-hooks.hook"
+  install -Dm644 $srcdir/${pkgname}/zz-alg-grub-ucode.hook "$pkgdir/$destname/zz-alg-grub-ucode.hook"
   install -Dm755 $srcdir/${pkgname}/alg-hooks-runner "$pkgdir/usr/bin/alg-hooks-runner"
+  install -Dm755 $srcdir/${pkgname}/alg-grub-ucode "$pkgdir/usr/share/libalpm/scripts/alg-grub-ucode"
 }
